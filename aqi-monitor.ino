@@ -2,6 +2,7 @@
 #include <TFT_eSPI.h>
 #include <Adafruit_BME280.h>
 #include <SensirionI2cScd4x.h>
+#include <DHT.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
 
@@ -13,30 +14,36 @@
 // ─── Pins ─────────────────────────────────────────────────
 #define SDA_PIN    8
 #define SCL_PIN    9
+#define DHT_PIN    11
+#define DHT_TYPE   DHT11
 #define UART_RX    17
 #define UART_TX    18
-#define BUTTON_PIN 1
+#define BUTTON_SCREEN 0
+#define BUTTON_SENSOR 1
 
 // ─── Globals ──────────────────────────────────────────────
 TFT_eSPI tft = TFT_eSPI();
 Adafruit_BME280 bme;
 SensirionI2cScd4x scd4x;
+DHT dht(DHT_PIN, DHT_TYPE);
 
 uint16_t pm1 = 0, pm25 = 0, pm10 = 0;
-float temp = 0, humidity = 0, pressure = 0;
+float temp_dht = 0, humidity_dht = 0;
+float temp_bme = 0, humidity_bme = 0, pressure = 0;
 uint16_t co2 = 0;
-int currentScreen = 0;
+
+int  currentScreen       = 0;
+bool showDHT             = true;
+bool lastScreenBtnState  = HIGH;
+bool lastSensorBtnState  = HIGH;
 
 unsigned long lastSensorRead = 0;
 unsigned long lastPost       = 0;
-unsigned long lastAutoSwitch = 0;
-bool lastButtonState         = HIGH;
 
 const unsigned long SENSOR_INTERVAL = 10000;
 const unsigned long POST_INTERVAL   = 60000;
-const unsigned long AUTO_SWITCH     = 5000;
 
-// ─── Colors ───────────────────────────────────────────────
+// ─── Colors & Labels ──────────────────────────────────────
 uint16_t pm25Color(float v) {
     if (v <= 12) return TFT_GREEN;
     if (v <= 35) return 0xFFE0;
@@ -73,17 +80,28 @@ void readPMSA003() {
     }
 }
 
-void readI2C() {
-    temp     = bme.readTemperature();
-    humidity = bme.readHumidity();
-    pressure = bme.readPressure() / 100.0;
+void readSensors() {
+    // DHT11
+    float dhtT = dht.readTemperature();
+    float dhtH = dht.readHumidity();
+    if (!isnan(dhtT)) temp_dht = dhtT;
+    if (!isnan(dhtH)) humidity_dht = dhtH;
 
+    // BME280
+    temp_bme     = bme.readTemperature();
+    humidity_bme = bme.readHumidity();
+    pressure     = bme.readPressure() / 100.0;
+
+    // SCD40
     bool dataReady = false;
     scd4x.getDataReadyStatus(dataReady);
     if (dataReady) {
         float t, h;
         scd4x.readMeasurement(co2, t, h);
     }
+
+    // PMSA003
+    readPMSA003();
 }
 
 // ─── Display ──────────────────────────────────────────────
@@ -96,7 +114,6 @@ void drawScreen0() {
     tft.drawString("Particulates", 120, 20);
 
     tft.setTextColor(0x7BEF);
-    tft.setTextSize(1);
     tft.drawString("PM2.5", 120, 60);
     tft.setTextColor(pm25Color(pm25));
     tft.setTextSize(3);
@@ -107,7 +124,6 @@ void drawScreen0() {
     tft.drawFastHLine(50, 130, 140, TFT_DARKGREY);
 
     tft.setTextColor(TFT_CYAN);
-    tft.setTextSize(1);
     tft.drawString("PM1.0: " + String(pm1) + "  PM10: " + String(pm10), 120, 145);
     tft.drawString("ug/m3", 120, 165);
 }
@@ -118,30 +134,41 @@ void drawScreen1() {
 
     tft.setTextColor(TFT_WHITE);
     tft.setTextSize(1);
-    tft.drawString("Environment", 120, 20);
 
-    tft.setTextColor(TFT_ORANGE);
-    tft.drawString("Temp", 120, 55);
-    tft.setTextColor(TFT_WHITE);
-    tft.setTextSize(3);
-    tft.drawString(String(temp, 1) + "C", 120, 73);
+    if (showDHT) {
+        tft.setTextColor(TFT_CYAN);
+        tft.drawString("DHT11", 120, 20);
+        tft.setTextColor(TFT_WHITE);
+        tft.setTextSize(3);
+        tft.drawString(String(temp_dht, 1) + "C", 120, 50);
+        tft.setTextSize(1);
+        tft.setTextColor(0x7BEF);
+        tft.drawString("Humidity", 120, 95);
+        tft.setTextColor(TFT_WHITE);
+        tft.setTextSize(2);
+        tft.drawString(String(humidity_dht, 1) + "%", 120, 112);
+    } else {
+        tft.setTextColor(TFT_ORANGE);
+        tft.drawString("BME280", 120, 20);
+        tft.setTextColor(TFT_WHITE);
+        tft.setTextSize(3);
+        tft.drawString(String(temp_bme, 1) + "C", 120, 50);
+        tft.setTextSize(1);
+        tft.setTextColor(0x7BEF);
+        tft.drawString("Humidity", 120, 95);
+        tft.setTextColor(TFT_WHITE);
+        tft.setTextSize(2);
+        tft.drawString(String(humidity_bme, 1) + "%", 120, 112);
+    }
 
-    tft.drawFastHLine(50, 115, 140, TFT_DARKGREY);
+    tft.drawFastHLine(50, 145, 140, TFT_DARKGREY);
 
     tft.setTextSize(1);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("Humidity", 80, 128);
     tft.setTextColor(TFT_GREEN);
-    tft.drawString("Pressure", 175, 128);
-
+    tft.drawString("Pressure", 120, 158);
     tft.setTextColor(TFT_WHITE);
     tft.setTextSize(2);
-    tft.drawString(String(humidity, 1) + "%", 80, 148);
-    tft.drawString(String(pressure, 0), 175, 148);
-
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString("hPa", 175, 172);
+    tft.drawString(String(pressure, 0) + " hPa", 120, 175);
 }
 
 void drawScreen2() {
@@ -181,13 +208,15 @@ void postData() {
     HTTPClient http;
     http.begin(SERVER_URL);
     http.addHeader("Content-Type", "application/json");
-    String payload = "{\"temp\":" + String(temp, 1) +
-                     ",\"humidity\":" + String(humidity, 1) +
-                     ",\"pressure\":" + String(pressure, 1) +
-                     ",\"co2\":" + String(co2) +
-                     ",\"pm1\":" + String(pm1) +
-                     ",\"pm25\":" + String(pm25) +
-                     ",\"pm10\":" + String(pm10) + "}";
+    String payload = "{\"temp_dht\":"     + String(temp_dht, 1) +
+                     ",\"humidity_dht\":" + String(humidity_dht, 1) +
+                     ",\"temp_bme\":"     + String(temp_bme, 1) +
+                     ",\"humidity_bme\":" + String(humidity_bme, 1) +
+                     ",\"pressure\":"     + String(pressure, 1) +
+                     ",\"co2\":"          + String(co2) +
+                     ",\"pm1\":"          + String(pm1) +
+                     ",\"pm25\":"         + String(pm25) +
+                     ",\"pm10\":"         + String(pm10) + "}";
     http.POST(payload);
     http.end();
 }
@@ -196,13 +225,16 @@ void postData() {
 void setup() {
     Serial.begin(115200);
     Serial2.begin(9600, SERIAL_8N1, UART_RX, UART_TX);
+    delay(3000);
 
-    pinMode(BUTTON_PIN, INPUT_PULLUP);
+    pinMode(BUTTON_SCREEN, INPUT_PULLUP);
+    pinMode(BUTTON_SENSOR, INPUT_PULLUP);
 
     Wire.begin(SDA_PIN, SCL_PIN);
     bme.begin(0x76);
     scd4x.begin(Wire, 0x62);
     scd4x.startPeriodicMeasurement();
+    dht.begin();
 
     tft.init();
     tft.setRotation(2);
@@ -223,8 +255,7 @@ void setup() {
     tft.drawString(WiFi.status() == WL_CONNECTED ? "WiFi OK" : "No WiFi", 120, 120);
     delay(1000);
 
-    readI2C();
-    readPMSA003();
+    readSensors();
     updateDisplay();
 }
 
@@ -232,33 +263,35 @@ void setup() {
 void loop() {
     unsigned long now = millis();
 
-    // Button
-    bool buttonState = digitalRead(BUTTON_PIN);
-    if (buttonState == LOW && lastButtonState == HIGH) {
-        delay(50);  // debounce
-        if (digitalRead(BUTTON_PIN) == LOW) {  // confirm still pressed
+    // Screen cycle button (BOOT - GPIO 0)
+    bool screenBtnState = digitalRead(BUTTON_SCREEN);
+    if (screenBtnState == LOW && lastScreenBtnState == HIGH) {
+        delay(50);
+        if (digitalRead(BUTTON_SCREEN) == LOW) {
             currentScreen = (currentScreen + 1) % 3;
             updateDisplay();
-            lastAutoSwitch = now;
         }
     }
-    lastButtonState = buttonState;
+    lastScreenBtnState = screenBtnState;
 
-    // // Auto switch screen every 5s
-    // if (now - lastAutoSwitch > AUTO_SWITCH) {
-    //     currentScreen = (currentScreen + 1) % 3;
-    //     updateDisplay();
-    //     lastAutoSwitch = now;
-    // }
+    // Sensor toggle button (GPIO 1)
+    bool sensorBtnState = digitalRead(BUTTON_SENSOR);
+    if (sensorBtnState == LOW && lastSensorBtnState == HIGH) {
+        delay(50);
+        if (digitalRead(BUTTON_SENSOR) == LOW) {
+            showDHT = !showDHT;
+            if (currentScreen == 1) updateDisplay();
+        }
+    }
+    lastSensorBtnState = sensorBtnState;
 
     // Read sensors every 10s
     if (now - lastSensorRead > SENSOR_INTERVAL) {
-        readI2C();
-        readPMSA003();
+        readSensors();
         updateDisplay();
         lastSensorRead = now;
-        Serial.printf("T:%.1f H:%.1f P:%.1f CO2:%d PM25:%d\n",
-            temp, humidity, pressure, co2, pm25);
+        Serial.printf("T_DHT:%.1f T_BME:%.1f H_DHT:%.1f H_BME:%.1f P:%.1f CO2:%d PM25:%d\n",
+            temp_dht, temp_bme, humidity_dht, humidity_bme, pressure, co2, pm25);
     }
 
     // POST every 60s
