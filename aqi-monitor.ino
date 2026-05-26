@@ -1,208 +1,269 @@
+#include <Wire.h>
 #include <TFT_eSPI.h>
+#include <Adafruit_BME280.h>
+#include <SensirionI2cScd4x.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <WiFiClientSecure.h>
-#include <ArduinoJson.h>
 
 // ─── Config ───────────────────────────────────────────────
-const char* WIFI_SSID  = "AI_team";
-const char* WIFI_PASS  = "1234@aaa";
-const char* WAQI_TOKEN = "079e0c15e5e90a95933bed9e3c9dacd8782ee161";
-
-const char* CITIES[]   = { "shanghai", "montreal" };
-const int   NUM_CITIES = 2;
+#define WIFI_SSID "AI_team"
+#define WIFI_PASS "1234@aaa"
+#define SERVER_URL "http://YOUR_SERVER_IP:8000/data"
 
 // ─── Pins ─────────────────────────────────────────────────
-#define SENSOR_RX 16
-#define SENSOR_TX 17
+#define SDA_PIN    8
+#define SCL_PIN    9
+#define UART_RX    17
+#define UART_TX    18
+#define BUTTON_PIN 1
 
 // ─── Globals ──────────────────────────────────────────────
 TFT_eSPI tft = TFT_eSPI();
+Adafruit_BME280 bme;
+SensirionI2cScd4x scd4x;
 
-uint16_t indoorPM25     = 0;
-float    outdoorPM25    = -1;
-int      cityIndex      = 0;
-uint16_t lastIndoorDraw = 9999;
+uint16_t pm1 = 0, pm25 = 0, pm10 = 0;
+float temp = 0, humidity = 0, pressure = 0;
+uint16_t co2 = 0;
+int currentScreen = 0;
 
-unsigned long lastApiFetch   = 0;
-unsigned long lastCitySwitch = 0;
+unsigned long lastSensorRead = 0;
+unsigned long lastPost       = 0;
+unsigned long lastAutoSwitch = 0;
+bool lastButtonState         = HIGH;
 
-const unsigned long API_INTERVAL  = 60000UL;
-const unsigned long CITY_INTERVAL = 300000UL;
+const unsigned long SENSOR_INTERVAL = 10000;
+const unsigned long POST_INTERVAL   = 60000;
+const unsigned long AUTO_SWITCH     = 5000;
 
-// ─── Helpers ──────────────────────────────────────────────
+// ─── Colors ───────────────────────────────────────────────
 uint16_t pm25Color(float v) {
-  if (v <  0)  return TFT_DARKGREY;
-  if (v <= 12) return TFT_GREEN;
-  if (v <= 35) return 0xFFE0;      // yellow
-  if (v <= 55) return TFT_ORANGE;
-  return TFT_RED;
+    if (v <= 12) return TFT_GREEN;
+    if (v <= 35) return 0xFFE0;
+    if (v <= 55) return TFT_ORANGE;
+    return TFT_RED;
+}
+
+uint16_t co2Color(uint16_t v) {
+    if (v <= 800)  return TFT_GREEN;
+    if (v <= 1000) return 0xFFE0;
+    if (v <= 1500) return TFT_ORANGE;
+    return TFT_RED;
 }
 
 const char* pm25Label(float v) {
-  if (v <  0)  return "---";
-  if (v <= 12) return "Good";
-  if (v <= 35) return "Moderate";
-  if (v <= 55) return "Sensitive";
-  return "Unhealthy";
+    if (v <= 12) return "Good";
+    if (v <= 35) return "Moderate";
+    if (v <= 55) return "Sensitive";
+    return "Unhealthy";
 }
 
-// ─── Sensor ───────────────────────────────────────────────
-void readSensor() {
-  while (Serial1.available() >= 32) {
-    uint8_t b = Serial1.read();
-    if (b == 0x42 && Serial1.peek() == 0x4D) {
-      Serial1.read();  // consume 0x4D
-      uint8_t buf[30];
-      Serial1.readBytes(buf, 30);
-      // buf[0-1] = frame length, buf[2-3] = PM1
-      // buf[4-5] = PM2.5, buf[6-7] = PM10
-      indoorPM25 = (buf[4] << 8) | buf[5];
+// ─── Sensor Reading ───────────────────────────────────────
+void readPMSA003() {
+    while (Serial2.available() >= 32) {
+        uint8_t b = Serial2.read();
+        if (b == 0x42 && Serial2.peek() == 0x4D) {
+            Serial2.read();
+            uint8_t buf[30];
+            Serial2.readBytes(buf, 30);
+            pm1  = (buf[2] << 8) | buf[3];
+            pm25 = (buf[4] << 8) | buf[5];
+            pm10 = (buf[6] << 8) | buf[7];
+        }
     }
-  }
 }
 
-// ─── API ──────────────────────────────────────────────────
-void fetchOutdoorAQI() {
-  if (WiFi.status() != WL_CONNECTED) return;
+void readI2C() {
+    temp     = bme.readTemperature();
+    humidity = bme.readHumidity();
+    pressure = bme.readPressure() / 100.0;
 
-  WiFiClientSecure client;
-  client.setInsecure();
-
-  HTTPClient http;
-  String url = String("https://api.waqi.info/feed/")
-               + CITIES[cityIndex] + "/?token=" + WAQI_TOKEN;
-  http.begin(client, url);
-  int code = http.GET();
-
-  if (code == 200) {
-    StaticJsonDocument<2048> doc;
-    DeserializationError err = deserializeJson(doc, http.getString());
-    if (!err) {
-      outdoorPM25 = doc["data"]["iaqi"]["pm25"]["v"].as<float>();
-      Serial.print("Outdoor PM2.5 (");
-      Serial.print(CITIES[cityIndex]);
-      Serial.print("): ");
-      Serial.println(outdoorPM25);
+    bool dataReady = false;
+    scd4x.getDataReadyStatus(dataReady);
+    if (dataReady) {
+        float t, h;
+        scd4x.readMeasurement(co2, t, h);
     }
-  }
-  http.end();
 }
 
 // ─── Display ──────────────────────────────────────────────
-// Draw static elements once at startup
-void drawDisplayStatic() {
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(TC_DATUM);
+void drawScreen0() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(TC_DATUM);
 
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
-  tft.drawString("Air Quality", 120, 25);
-  tft.drawFastHLine(50, 122, 140, TFT_DARKGREY);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(1);
+    tft.drawString("Particulates", 120, 20);
 
-  tft.setTextColor(0x7BEF);
-  tft.drawString("ug/m3", 120, 210);
-}
-
-// Redraw only indoor section
-void drawIndoor() {
-  tft.fillRect(60, 45, 120, 70, TFT_BLACK);
-
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(TFT_CYAN);
-  tft.setTextSize(1);
-  tft.drawString("Indoor", 120, 50);
-
-  tft.setTextColor(pm25Color(indoorPM25));
-  tft.setTextSize(3);
-  tft.drawString(String(indoorPM25), 120, 72);
-
-  tft.setTextSize(1);
-  tft.drawString(pm25Label(indoorPM25), 120, 108);
-}
-
-// Redraw only outdoor section
-void drawOutdoor() {
-  tft.fillRect(40, 128, 160, 75, TFT_BLACK);
-
-  String city = String(CITIES[cityIndex]);
-  city[0] = toupper(city[0]);
-
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(TFT_ORANGE);
-  tft.setTextSize(1);
-  tft.drawString(city + " outdoor", 120, 134);
-
-  if (outdoorPM25 >= 0) {
-    tft.setTextColor(pm25Color(outdoorPM25));
+    tft.setTextColor(0x7BEF);
+    tft.setTextSize(1);
+    tft.drawString("PM2.5", 120, 60);
+    tft.setTextColor(pm25Color(pm25));
     tft.setTextSize(3);
-    tft.drawString(String((int)outdoorPM25), 120, 155);
+    tft.drawString(String(pm25), 120, 78);
+    tft.setTextSize(1);
+    tft.drawString(pm25Label(pm25), 120, 112);
+
+    tft.drawFastHLine(50, 130, 140, TFT_DARKGREY);
+
+    tft.setTextColor(TFT_CYAN);
+    tft.setTextSize(1);
+    tft.drawString("PM1.0: " + String(pm1) + "  PM10: " + String(pm10), 120, 145);
+    tft.drawString("ug/m3", 120, 165);
+}
+
+void drawScreen1() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(TC_DATUM);
+
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(1);
+    tft.drawString("Environment", 120, 20);
+
+    tft.setTextColor(TFT_ORANGE);
+    tft.drawString("Temp", 120, 55);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(3);
+    tft.drawString(String(temp, 1) + "C", 120, 73);
+
+    tft.drawFastHLine(50, 115, 140, TFT_DARKGREY);
 
     tft.setTextSize(1);
-    tft.drawString(pm25Label(outdoorPM25), 120, 191);
-  } else {
-    tft.setTextColor(TFT_DARKGREY);
+    tft.setTextColor(TFT_CYAN);
+    tft.drawString("Humidity", 80, 128);
+    tft.setTextColor(TFT_GREEN);
+    tft.drawString("Pressure", 175, 128);
+
+    tft.setTextColor(TFT_WHITE);
     tft.setTextSize(2);
-    tft.drawString("---", 120, 160);
-  }
+    tft.drawString(String(humidity, 1) + "%", 80, 148);
+    tft.drawString(String(pressure, 0), 175, 148);
+
+    tft.setTextSize(1);
+    tft.setTextColor(0x7BEF);
+    tft.drawString("hPa", 175, 172);
+}
+
+void drawScreen2() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(TC_DATUM);
+
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(1);
+    tft.drawString("CO2", 120, 20);
+
+    tft.setTextColor(co2Color(co2));
+    tft.setTextSize(4);
+    tft.drawString(String(co2), 120, 85);
+
+    tft.setTextSize(1);
+    tft.setTextColor(0x7BEF);
+    tft.drawString("ppm", 120, 135);
+
+    tft.drawFastHLine(50, 158, 140, TFT_DARKGREY);
+
+    tft.setTextColor(TFT_WHITE);
+    if (co2 <= 800)       tft.drawString("Fresh", 120, 170);
+    else if (co2 <= 1000) tft.drawString("Acceptable", 120, 170);
+    else if (co2 <= 1500) tft.drawString("Stuffy", 120, 170);
+    else                  tft.drawString("Poor - Ventilate!", 120, 170);
+}
+
+void updateDisplay() {
+    if (currentScreen == 0)      drawScreen0();
+    else if (currentScreen == 1) drawScreen1();
+    else                         drawScreen2();
+}
+
+// ─── WiFi POST ────────────────────────────────────────────
+void postData() {
+    if (WiFi.status() != WL_CONNECTED) return;
+    HTTPClient http;
+    http.begin(SERVER_URL);
+    http.addHeader("Content-Type", "application/json");
+    String payload = "{\"temp\":" + String(temp, 1) +
+                     ",\"humidity\":" + String(humidity, 1) +
+                     ",\"pressure\":" + String(pressure, 1) +
+                     ",\"co2\":" + String(co2) +
+                     ",\"pm1\":" + String(pm1) +
+                     ",\"pm25\":" + String(pm25) +
+                     ",\"pm10\":" + String(pm10) + "}";
+    http.POST(payload);
+    http.end();
 }
 
 // ─── Setup ────────────────────────────────────────────────
 void setup() {
-  Serial.begin(115200);
-  Serial1.begin(9600, SERIAL_8N1, SENSOR_RX, SENSOR_TX);
+    Serial.begin(115200);
+    Serial2.begin(9600, SERIAL_8N1, UART_RX, UART_TX);
 
-  tft.init();
-  tft.setRotation(0);
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
-  tft.drawString("Connecting...", 120, 120);
+    pinMode(BUTTON_PIN, INPUT_PULLUP);
 
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
-    delay(500);
-    attempts++;
-  }
+    Wire.begin(SDA_PIN, SCL_PIN);
+    bme.begin(0x76);
+    scd4x.begin(Wire, 0x62);
+    scd4x.startPeriodicMeasurement();
 
-  fetchOutdoorAQI();
-  lastApiFetch   = millis();
-  lastCitySwitch = millis();
+    tft.init();
+    tft.setRotation(2);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(1);
+    tft.drawString("Connecting WiFi...", 120, 120);
 
-  drawDisplayStatic();
-  drawIndoor();
-  drawOutdoor();
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+    int attempts = 0;
+    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+        delay(500);
+        attempts++;
+    }
+
+    tft.fillScreen(TFT_BLACK);
+    tft.drawString(WiFi.status() == WL_CONNECTED ? "WiFi OK" : "No WiFi", 120, 120);
+    delay(1000);
+
+    readI2C();
+    readPMSA003();
+    updateDisplay();
 }
 
 // ─── Loop ─────────────────────────────────────────────────
 void loop() {
-  readSensor();
+    unsigned long now = millis();
 
-  unsigned long now = millis();
+    // Button
+    bool buttonState = digitalRead(BUTTON_PIN);
+    if (buttonState == LOW && lastButtonState == HIGH) {
+        delay(50);  // debounce
+        if (digitalRead(BUTTON_PIN) == LOW) {  // confirm still pressed
+            currentScreen = (currentScreen + 1) % 3;
+            updateDisplay();
+            lastAutoSwitch = now;
+        }
+    }
+    lastButtonState = buttonState;
 
-  // Switch city and refetch
-  if (now - lastCitySwitch > CITY_INTERVAL) {
-    cityIndex      = (cityIndex + 1) % NUM_CITIES;
-    lastCitySwitch = now;
-    fetchOutdoorAQI();
-    lastApiFetch = now;
-    drawOutdoor();
-    return;
-  }
+    // // Auto switch screen every 5s
+    // if (now - lastAutoSwitch > AUTO_SWITCH) {
+    //     currentScreen = (currentScreen + 1) % 3;
+    //     updateDisplay();
+    //     lastAutoSwitch = now;
+    // }
 
-  // Periodic refresh same city
-  if (now - lastApiFetch > API_INTERVAL) {
-    fetchOutdoorAQI();
-    lastApiFetch = now;
-    drawOutdoor();
-    return;
-  }
+    // Read sensors every 10s
+    if (now - lastSensorRead > SENSOR_INTERVAL) {
+        readI2C();
+        readPMSA003();
+        updateDisplay();
+        lastSensorRead = now;
+        Serial.printf("T:%.1f H:%.1f P:%.1f CO2:%d PM25:%d\n",
+            temp, humidity, pressure, co2, pm25);
+    }
 
-  // Redraw indoor only if value changed
-  if (indoorPM25 != lastIndoorDraw) {
-    lastIndoorDraw = indoorPM25;
-    drawIndoor();
-  }
+    // POST every 60s
+    if (now - lastPost > POST_INTERVAL) {
+        postData();
+        lastPost = now;
+    }
 }
