@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "AQI Monitor",
+    "slug": "aqi-monitor-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "aqimonitor",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.wxp.aqimonitor",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "This app connects to your local AQI monitor backend to show live air quality data."
+      }
+    }
+  }
+}

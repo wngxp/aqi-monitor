@@ -9,7 +9,7 @@
 // ─── Config ───────────────────────────────────────────────
 #define WIFI_SSID "AI_team"
 #define WIFI_PASS "1234@aaa"
-#define SERVER_URL "http://YOUR_SERVER_IP:8000/data"
+#define SERVER_URL "http://10.24.31.48:8000/data"
 
 // ─── Pins ─────────────────────────────────────────────────
 #define SDA_PIN    8
