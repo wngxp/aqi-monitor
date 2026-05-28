@@ -10,6 +10,7 @@ type MetricRow = {
 };
 
 type MetricCardProps = {
+  compact?: boolean;
   subtitle?: string;
   title: string;
   tone: string;
@@ -17,19 +18,35 @@ type MetricCardProps = {
 };
 
 export function MetricCard({
+  compact = false,
   subtitle,
   title,
   tone,
   rows,
 }: MetricCardProps) {
   return (
-    <View style={[styles.card, { borderColor: `${tone}26` }]}>
+    <View
+      style={[
+        styles.card,
+        compact ? styles.compactCard : null,
+        { borderColor: `${tone}26` },
+      ]}
+    >
       <View style={[styles.ribbon, { backgroundColor: tone }]} />
-      <Text style={styles.title}>{title}</Text>
-      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+      <Text style={[styles.title, compact ? styles.compactTitle : null]}>
+        {title}
+      </Text>
+      {subtitle ? (
+        <Text style={[styles.subtitle, compact ? styles.compactSubtitle : null]}>
+          {subtitle}
+        </Text>
+      ) : null}
       <View style={styles.rows}>
         {rows.map((row) => (
-          <View key={row.label} style={styles.row}>
+          <View
+            key={row.label}
+            style={[styles.row, compact ? styles.compactRow : null]}
+          >
             <View style={styles.rowLabelWrap}>
               <View
                 style={[
@@ -39,9 +56,12 @@ export function MetricCard({
               />
               <Text style={styles.rowLabel}>{row.label}</Text>
             </View>
-            <Text style={styles.value}>
+            <Text style={[styles.value, compact ? styles.compactValue : null]}>
               {row.value}
-              <Text style={styles.unit}> {row.unit}</Text>
+              <Text style={[styles.unit, compact ? styles.compactUnit : null]}>
+                {" "}
+                {row.unit}
+              </Text>
             </Text>
           </View>
         ))}
@@ -62,6 +82,30 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 18 },
     shadowOpacity: 1,
     shadowRadius: 28,
+  },
+  compactCard: {
+    marginBottom: 0,
+    minHeight: 152,
+    padding: 16,
+  },
+  compactRow: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: 10,
+    justifyContent: "flex-start",
+  },
+  compactSubtitle: {
+    marginBottom: 14,
+  },
+  compactTitle: {
+    fontSize: 18,
+  },
+  compactUnit: {
+    fontSize: 13,
+  },
+  compactValue: {
+    fontSize: 22,
+    textAlign: "left",
   },
   dot: {
     borderRadius: 999,
@@ -90,6 +134,7 @@ const styles = StyleSheet.create({
   rowLabelWrap: {
     alignItems: "center",
     flexDirection: "row",
+    flexShrink: 1,
   },
   rows: {
     gap: 14,
@@ -115,9 +160,11 @@ const styles = StyleSheet.create({
   },
   value: {
     color: palette.ink,
+    flexShrink: 1,
     fontFamily: fonts.display,
     fontSize: 24,
     fontWeight: "700",
     letterSpacing: -0.7,
+    textAlign: "right",
   },
 });

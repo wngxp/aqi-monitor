@@ -7,17 +7,19 @@
 #include <HTTPClient.h>
 
 // ─── Config ───────────────────────────────────────────────
-#define WIFI_SSID "AI_team"
-#define WIFI_PASS "1234@aaa"
-#define SERVER_URL "http://10.24.31.48:8000/data"
+#if __has_include("aqi-monitor.secrets.h")
+#include "aqi-monitor.secrets.h"
+#else
+#error "Create aqi-monitor.secrets.h from aqi-monitor.secrets.example.h before building."
+#endif
 
 // ─── Pins ─────────────────────────────────────────────────
-#define SDA_PIN    8
-#define SCL_PIN    9
-#define DHT_PIN    11
-#define DHT_TYPE   DHT11
-#define UART_RX    17
-#define UART_TX    18
+#define SDA_PIN       8
+#define SCL_PIN       9
+#define UART_RX       17
+#define UART_TX       18
+#define DHT_PIN       11
+#define DHT_TYPE      DHT11
 #define BUTTON_SCREEN 0
 #define BUTTON_SENSOR 1
 
@@ -32,16 +34,16 @@ float temp_dht = 0, humidity_dht = 0;
 float temp_bme = 0, humidity_bme = 0, pressure = 0;
 uint16_t co2 = 0;
 
-int  currentScreen       = 0;
-bool showDHT             = true;
-bool lastScreenBtnState  = HIGH;
-bool lastSensorBtnState  = HIGH;
+int  currentScreen      = 0;
+bool showDHT            = true;
+bool lastScreenBtnState = HIGH;
+bool lastSensorBtnState = HIGH;
 
 unsigned long lastSensorRead = 0;
 unsigned long lastPost       = 0;
 
 const unsigned long SENSOR_INTERVAL = 10000;
-const unsigned long POST_INTERVAL   = 60000;
+const unsigned long POST_INTERVAL   = 15000;
 
 // ─── Colors & Labels ──────────────────────────────────────
 uint16_t pm25Color(float v) {
@@ -65,6 +67,13 @@ const char* pm25Label(float v) {
     return "Unhealthy";
 }
 
+const char* co2Label(uint16_t v) {
+    if (v <= 800)  return "Fresh";
+    if (v <= 1000) return "Acceptable";
+    if (v <= 1500) return "Stuffy";
+    return "Poor - Ventilate!";
+}
+
 // ─── Sensor Reading ───────────────────────────────────────
 void readPMSA003() {
     while (Serial2.available() >= 32) {
@@ -81,18 +90,15 @@ void readPMSA003() {
 }
 
 void readSensors() {
-    // DHT11
     float dhtT = dht.readTemperature();
     float dhtH = dht.readHumidity();
     if (!isnan(dhtT)) temp_dht = dhtT;
     if (!isnan(dhtH)) humidity_dht = dhtH;
 
-    // BME280
     temp_bme     = bme.readTemperature();
     humidity_bme = bme.readHumidity();
     pressure     = bme.readPressure() / 100.0;
 
-    // SCD40
     bool dataReady = false;
     scd4x.getDataReadyStatus(dataReady);
     if (dataReady) {
@@ -100,106 +106,133 @@ void readSensors() {
         scd4x.readMeasurement(co2, t, h);
     }
 
-    // PMSA003
     readPMSA003();
 }
 
-// ─── Display ──────────────────────────────────────────────
-void drawScreen0() {
+// ─── Screen 0: Particulates ───────────────────────────────
+void drawScreen0Static() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(TC_DATUM);
-
     tft.setTextColor(TFT_WHITE);
     tft.setTextSize(1);
     tft.drawString("Particulates", 120, 20);
-
     tft.setTextColor(0x7BEF);
     tft.drawString("PM2.5", 120, 60);
+    tft.drawFastHLine(50, 130, 140, TFT_DARKGREY);
+    tft.setTextColor(0x7BEF);
+    tft.drawString("ug/m3", 120, 200);
+}
+
+void drawScreen0Values() {
+    tft.setTextDatum(TC_DATUM);
+
+    // PM2.5 value
+    tft.fillRect(40, 70, 160, 45, TFT_BLACK);
     tft.setTextColor(pm25Color(pm25));
     tft.setTextSize(3);
     tft.drawString(String(pm25), 120, 78);
+
+    // PM2.5 label
+    tft.fillRect(40, 108, 160, 20, TFT_BLACK);
     tft.setTextSize(1);
+    tft.setTextColor(TFT_WHITE);
     tft.drawString(pm25Label(pm25), 120, 112);
 
-    tft.drawFastHLine(50, 130, 140, TFT_DARKGREY);
-
+    // PM1 and PM10
+    tft.fillRect(20, 138, 200, 20, TFT_BLACK);
     tft.setTextColor(TFT_CYAN);
     tft.drawString("PM1.0: " + String(pm1) + "  PM10: " + String(pm10), 120, 145);
-    tft.drawString("ug/m3", 120, 165);
 }
 
-void drawScreen1() {
+// ─── Screen 1: Environment ────────────────────────────────
+void drawScreen1Static() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(TC_DATUM);
-
-    tft.setTextColor(TFT_WHITE);
     tft.setTextSize(1);
 
     if (showDHT) {
         tft.setTextColor(TFT_CYAN);
         tft.drawString("DHT11", 120, 20);
-        tft.setTextColor(TFT_WHITE);
-        tft.setTextSize(3);
-        tft.drawString(String(temp_dht, 1) + "C", 120, 50);
-        tft.setTextSize(1);
-        tft.setTextColor(0x7BEF);
-        tft.drawString("Humidity", 120, 95);
-        tft.setTextColor(TFT_WHITE);
-        tft.setTextSize(2);
-        tft.drawString(String(humidity_dht, 1) + "%", 120, 112);
     } else {
         tft.setTextColor(TFT_ORANGE);
         tft.drawString("BME280", 120, 20);
-        tft.setTextColor(TFT_WHITE);
-        tft.setTextSize(3);
-        tft.drawString(String(temp_bme, 1) + "C", 120, 50);
-        tft.setTextSize(1);
-        tft.setTextColor(0x7BEF);
-        tft.drawString("Humidity", 120, 95);
-        tft.setTextColor(TFT_WHITE);
-        tft.setTextSize(2);
-        tft.drawString(String(humidity_bme, 1) + "%", 120, 112);
     }
 
     tft.drawFastHLine(50, 145, 140, TFT_DARKGREY);
-
-    tft.setTextSize(1);
     tft.setTextColor(TFT_GREEN);
     tft.drawString("Pressure", 120, 158);
-    tft.setTextColor(TFT_WHITE);
-    tft.setTextSize(2);
-    tft.drawString(String(pressure, 0) + " hPa", 120, 175);
+    tft.setTextColor(0x7BEF);
+    tft.setTextSize(1);
+    tft.drawString("hPa", 120, 205);
 }
 
-void drawScreen2() {
-    tft.fillScreen(TFT_BLACK);
+void drawScreen1Values() {
     tft.setTextDatum(TC_DATUM);
 
+    float t = showDHT ? temp_dht : temp_bme;
+    float h = showDHT ? humidity_dht : humidity_bme;
+
+    // Temperature
+    tft.fillRect(30, 38, 180, 50, TFT_BLACK);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(3);
+    tft.drawString(String(t, 1) + "C", 120, 45);
+
+    // Humidity label + value
+    tft.fillRect(30, 95, 180, 45, TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextColor(0x7BEF);
+    tft.drawString("Humidity", 120, 98);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(2);
+    tft.drawString(String(h, 1) + "%", 120, 115);
+
+    // Pressure
+    tft.fillRect(30, 168, 180, 35, TFT_BLACK);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(2);
+    tft.drawString(String(pressure, 0), 120, 175);
+}
+
+// ─── Screen 2: CO2 ────────────────────────────────────────
+void drawScreen2Static() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(TC_DATUM);
     tft.setTextColor(TFT_WHITE);
     tft.setTextSize(1);
     tft.drawString("CO2", 120, 20);
+    tft.setTextColor(0x7BEF);
+    tft.drawString("ppm", 120, 155);
+    tft.drawFastHLine(50, 170, 140, TFT_DARKGREY);
+}
 
+void drawScreen2Values() {
+    tft.setTextDatum(TC_DATUM);
+
+    // CO2 number
+    tft.fillRect(20, 68, 200, 75, TFT_BLACK);
     tft.setTextColor(co2Color(co2));
     tft.setTextSize(4);
     tft.drawString(String(co2), 120, 85);
 
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString("ppm", 120, 135);
-
-    tft.drawFastHLine(50, 158, 140, TFT_DARKGREY);
-
+    // CO2 label
+    tft.fillRect(20, 175, 200, 25, TFT_BLACK);
     tft.setTextColor(TFT_WHITE);
-    if (co2 <= 800)       tft.drawString("Fresh", 120, 170);
-    else if (co2 <= 1000) tft.drawString("Acceptable", 120, 170);
-    else if (co2 <= 1500) tft.drawString("Stuffy", 120, 170);
-    else                  tft.drawString("Poor - Ventilate!", 120, 170);
+    tft.setTextSize(1);
+    tft.drawString(co2Label(co2), 120, 182);
 }
 
-void updateDisplay() {
-    if (currentScreen == 0)      drawScreen0();
-    else if (currentScreen == 1) drawScreen1();
-    else                         drawScreen2();
+// ─── Display Control ──────────────────────────────────────
+void drawStatic() {
+    if (currentScreen == 0)      drawScreen0Static();
+    else if (currentScreen == 1) drawScreen1Static();
+    else                         drawScreen2Static();
+}
+
+void drawValues() {
+    if (currentScreen == 0)      drawScreen0Values();
+    else if (currentScreen == 1) drawScreen1Values();
+    else                         drawScreen2Values();
 }
 
 // ─── WiFi POST ────────────────────────────────────────────
@@ -252,11 +285,13 @@ void setup() {
     }
 
     tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
     tft.drawString(WiFi.status() == WL_CONNECTED ? "WiFi OK" : "No WiFi", 120, 120);
     delay(1000);
 
     readSensors();
-    updateDisplay();
+    drawStatic();
+    drawValues();
 }
 
 // ─── Loop ─────────────────────────────────────────────────
@@ -269,32 +304,36 @@ void loop() {
         delay(50);
         if (digitalRead(BUTTON_SCREEN) == LOW) {
             currentScreen = (currentScreen + 1) % 3;
-            updateDisplay();
+            drawStatic();
+            drawValues();
         }
     }
     lastScreenBtnState = screenBtnState;
 
-    // Sensor toggle button (GPIO 1)
+    // Sensor source toggle (GPIO 1) - only affects screen 1
     bool sensorBtnState = digitalRead(BUTTON_SENSOR);
     if (sensorBtnState == LOW && lastSensorBtnState == HIGH) {
         delay(50);
         if (digitalRead(BUTTON_SENSOR) == LOW) {
             showDHT = !showDHT;
-            if (currentScreen == 1) updateDisplay();
+            if (currentScreen == 1) {
+                drawScreen1Static();
+                drawScreen1Values();
+            }
         }
     }
     lastSensorBtnState = sensorBtnState;
 
-    // Read sensors every 10s
+    // Read sensors + update values only
     if (now - lastSensorRead > SENSOR_INTERVAL) {
         readSensors();
-        updateDisplay();
+        drawValues();
         lastSensorRead = now;
         Serial.printf("T_DHT:%.1f T_BME:%.1f H_DHT:%.1f H_BME:%.1f P:%.1f CO2:%d PM25:%d\n",
             temp_dht, temp_bme, humidity_dht, humidity_bme, pressure, co2, pm25);
     }
 
-    // POST every 60s
+    // POST every 15s
     if (now - lastPost > POST_INTERVAL) {
         postData();
         lastPost = now;

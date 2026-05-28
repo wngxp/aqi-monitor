@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ActivityIndicator,
   RefreshControl,
@@ -8,11 +9,22 @@ import {
 } from "react-native";
 
 import { MetricCard } from "../components/MetricCard";
+import { OutdoorSnapshotCard } from "../components/OutdoorSnapshotCard";
 import { ScreenHeader } from "../components/ScreenHeader";
 import { StatusMetricCard } from "../components/StatusMetricCard";
-import { co2Tone, formatNumber, formatUpdatedAt, pm25Tone } from "../lib/format";
+import { ThresholdDetailsCard } from "../components/ThresholdDetailsCard";
+import {
+  CO2_BANDS,
+  PM25_BANDS,
+  co2Tone,
+  formatNumber,
+  formatUpdatedAt,
+  pm25Tone,
+} from "../lib/format";
 import { fonts, palette } from "../theme";
-import type { AirQualityReading } from "../types";
+import type { AirQualityReading, OutdoorSnapshot } from "../types";
+
+type ThresholdKey = "co2" | "pm25" | null;
 
 type HomeScreenProps = {
   apiBaseUrl: string;
@@ -22,6 +34,10 @@ type HomeScreenProps = {
   lastUpdatedAt: Date | null;
   latest: AirQualityReading | null;
   onRefresh: () => void;
+  outdoorEnabled: boolean;
+  outdoor: OutdoorSnapshot | null;
+  outdoorError: string | null;
+  outdoorIsLoading: boolean;
 };
 
 export function HomeScreen({
@@ -32,9 +48,18 @@ export function HomeScreen({
   lastUpdatedAt,
   latest,
   onRefresh,
+  outdoorEnabled,
+  outdoor,
+  outdoorError,
+  outdoorIsLoading,
 }: HomeScreenProps) {
+  const [expandedThreshold, setExpandedThreshold] = useState<ThresholdKey>(null);
   const pmStatus = pm25Tone(latest?.pm25 ?? 0);
   const co2Status = co2Tone(latest?.co2 ?? 0);
+
+  const toggleThreshold = (key: Exclude<ThresholdKey, null>) => {
+    setExpandedThreshold((current) => (current === key ? null : key));
+  };
 
   return (
     <ScrollView
@@ -47,7 +72,7 @@ export function HomeScreen({
       <ScreenHeader
         badge="AQI Monitor"
         meta={`Backend: ${apiBaseUrl} | Updated ${formatUpdatedAt(lastUpdatedAt)}`}
-        subtitle="A bright dashboard for the latest room conditions from your FastAPI stream."
+        subtitle="Live indoor readings with tap-for-context threshold bands, plus a Shanghai outdoor snapshot for comparison."
         title="Live air desk"
       />
 
@@ -65,7 +90,14 @@ export function HomeScreen({
           <View style={styles.heroRow}>
             <StatusMetricCard
               accent={pmStatus.color}
+              hint={
+                expandedThreshold === "pm25"
+                  ? "Tap again to hide PM2.5 thresholds"
+                  : "Tap to explain PM2.5 thresholds"
+              }
+              isSelected={expandedThreshold === "pm25"}
               label="PM2.5 follows your sensor thresholds"
+              onPress={() => toggleThreshold("pm25")}
               status={pmStatus.label}
               title="PM2.5"
               unit="ug/m3"
@@ -73,13 +105,59 @@ export function HomeScreen({
             />
             <StatusMetricCard
               accent={co2Status.color}
+              hint={
+                expandedThreshold === "co2"
+                  ? "Tap again to hide CO2 thresholds"
+                  : "Tap to explain CO2 thresholds"
+              }
+              isSelected={expandedThreshold === "co2"}
               label="CO2 comfort band"
+              onPress={() => toggleThreshold("co2")}
               status={co2Status.label}
               title="CO2"
               unit="ppm"
               value={latest.co2.toFixed(0)}
             />
           </View>
+
+          {expandedThreshold === "pm25" ? (
+            <ThresholdDetailsCard
+              activeLabel={pmStatus.label}
+              bands={PM25_BANDS}
+              currentValue={latest.pm25.toFixed(0)}
+              intro="These are the exact indoor PM2.5 bands your dashboard colors are using."
+              title="PM2.5 thresholds"
+              unit="ug/m3"
+            />
+          ) : null}
+
+          {expandedThreshold === "co2" ? (
+            <ThresholdDetailsCard
+              activeLabel={co2Status.label}
+              bands={CO2_BANDS}
+              currentValue={latest.co2.toFixed(0)}
+              intro="These CO2 comfort bands help explain when the room starts to feel less fresh."
+              title="CO2 thresholds"
+              unit="ppm"
+            />
+          ) : null}
+
+          {outdoorEnabled ? (
+            <OutdoorSnapshotCard
+              error={outdoorError}
+              isLoading={outdoorIsLoading}
+              outdoor={outdoor}
+            />
+          ) : (
+            <View style={styles.setupCard}>
+              <Text style={styles.setupTitle}>Outdoor comparison</Text>
+              <Text style={styles.setupText}>
+                Add `EXPO_PUBLIC_AQICN_TOKEN` to `.env` if you want Shanghai
+                outdoor AQI, PM2.5, temperature, humidity, pressure, and wind
+                on this screen too.
+              </Text>
+            </View>
+          )}
 
           <MetricCard
             rows={[
@@ -111,6 +189,7 @@ export function HomeScreen({
           <View style={styles.metricGrid}>
             <View style={styles.metricCell}>
               <MetricCard
+                compact
                 rows={[
                   {
                     label: "Barometric",
@@ -124,6 +203,7 @@ export function HomeScreen({
             </View>
             <View style={styles.metricCell}>
               <MetricCard
+                compact
                 rows={[
                   {
                     accent: palette.green,
@@ -138,6 +218,7 @@ export function HomeScreen({
             </View>
             <View style={styles.metricCell}>
               <MetricCard
+                compact
                 rows={[
                   {
                     accent: pmStatus.color,
@@ -152,6 +233,7 @@ export function HomeScreen({
             </View>
             <View style={styles.metricCell}>
               <MetricCard
+                compact
                 rows={[
                   {
                     accent: palette.berry,
@@ -218,5 +300,26 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 14,
     justifyContent: "space-between",
+  },
+  setupCard: {
+    backgroundColor: "#FFF9F1E8",
+    borderColor: palette.stroke,
+    borderRadius: 28,
+    borderWidth: 1,
+    marginBottom: 16,
+    padding: 18,
+  },
+  setupText: {
+    color: palette.muted,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 8,
+  },
+  setupTitle: {
+    color: palette.ink,
+    fontFamily: fonts.display,
+    fontSize: 21,
+    fontWeight: "700",
   },
 });

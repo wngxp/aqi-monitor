@@ -2,3 +2,16 @@ build/
 .DS_Store
 *.bin
 *.elf
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.local
+/aqi-monitor.secrets.h
+/mobile-app/.env
+/mobile-app/.env.*
+/backend/.env
+/backend/.env.*
+/deploy/*.env
+/deploy/*.local

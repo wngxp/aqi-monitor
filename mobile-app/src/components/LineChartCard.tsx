@@ -1,36 +1,82 @@
-import { useState } from "react";
-import { LayoutChangeEvent, StyleSheet, Text, View } from "react-native";
-import Svg, { Circle, G, Line, Polyline } from "react-native-svg";
+import { useRef, useState } from "react";
+import {
+  LayoutChangeEvent,
+  PanResponder,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import Svg, {
+  Circle,
+  G,
+  Line,
+  Polyline,
+  Rect,
+  Text as SvgText,
+} from "react-native-svg";
 
+import { buildAxisIndexes, type HistoryRangeKey } from "../lib/chart";
+import {
+  formatAxisValue,
+  formatHistoryTick,
+  formatHistoryTooltip,
+} from "../lib/format";
 import { fonts, palette } from "../theme";
 
 type ChartSeries = {
   color: string;
   label: string;
+  precision?: number;
   unit: string;
   values: number[];
 };
 
 type LineChartCardProps = {
   caption: string;
+  rangeKey: HistoryRangeKey;
   series: ChartSeries[];
+  timestamps: string[];
   title: string;
+  yAxisPrecision?: number;
 };
 
-const chartHeight = 170;
-const horizontalPadding = 16;
-const verticalPadding = 18;
+const chartHeight = 224;
+const leftAxisWidth = 50;
+const plotBottom = 36;
+const plotRight = 14;
+const plotTop = 14;
+const tooltipWidth = 170;
 
 export function LineChartCard({
   caption,
+  rangeKey,
   series,
+  timestamps,
   title,
+  yAxisPrecision = 1,
 }: LineChartCardProps) {
-  const [width, setWidth] = useState(320);
+  const [width, setWidth] = useState(340);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const interactionRef = useRef({
+    plotLeft: leftAxisWidth,
+    plotWidth: 120,
+    pointCount: 0,
+  });
 
-  const allValues = series.flatMap((item) => item.values).filter(Number.isFinite);
+  const pointCount = Math.min(
+    timestamps.length,
+    ...series.map((item) => item.values.length),
+  );
+  const safeTimestamps = timestamps.slice(0, pointCount);
+  const safeSeries = series.map((item) => ({
+    ...item,
+    values: item.values.slice(0, pointCount),
+  }));
+  const allValues = safeSeries
+    .flatMap((item) => item.values)
+    .filter(Number.isFinite);
 
-  if (allValues.length === 0) {
+  if (allValues.length === 0 || pointCount === 0) {
     return (
       <View style={styles.card}>
         <Text style={styles.title}>{title}</Text>
@@ -40,79 +86,189 @@ export function LineChartCard({
     );
   }
 
-  const minValue = Math.min(...allValues);
-  const maxValue = Math.max(...allValues);
-  const paddedRange = maxValue === minValue ? 1 : maxValue - minValue;
-  const usableWidth = Math.max(width - horizontalPadding * 2, 120);
-  const usableHeight = chartHeight - verticalPadding * 2;
-  const gridLines = [0, 0.25, 0.5, 0.75, 1];
+  const rawMinValue = Math.min(...allValues);
+  const rawMaxValue = Math.max(...allValues);
+  const rawRange = rawMaxValue - rawMinValue;
+  const domainPadding =
+    rawRange === 0 ? Math.max(Math.abs(rawMaxValue) * 0.1, 1) : rawRange * 0.14;
+  const minValue = rawMinValue - domainPadding;
+  const maxValue = rawMaxValue + domainPadding;
+  const paddedRange = maxValue - minValue;
+  const plotWidth = Math.max(width - leftAxisWidth - plotRight, 120);
+  const plotHeight = chartHeight - plotTop - plotBottom;
+  const gridSteps = [0, 0.25, 0.5, 0.75, 1];
+  const xAxisIndexes = buildAxisIndexes(pointCount, 4);
+  const inspectorIndex = activeIndex ?? pointCount - 1;
+
+  interactionRef.current = {
+    plotLeft: leftAxisWidth,
+    plotWidth,
+    pointCount,
+  };
 
   const onLayout = (event: LayoutChangeEvent) => {
     setWidth(event.nativeEvent.layout.width);
   };
 
+  const updateActiveIndex = (locationX: number) => {
+    const {
+      plotLeft,
+      plotWidth: currentPlotWidth,
+      pointCount: currentPointCount,
+    } = interactionRef.current;
+    const clamped = Math.min(
+      Math.max(locationX - plotLeft, 0),
+      currentPlotWidth,
+    );
+    const nextIndex =
+      currentPointCount <= 1
+        ? 0
+        : Math.round((clamped / currentPlotWidth) * (currentPointCount - 1));
+
+    setActiveIndex(nextIndex);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (event) => {
+        updateActiveIndex(event.nativeEvent.locationX);
+      },
+      onPanResponderMove: (event) => {
+        updateActiveIndex(event.nativeEvent.locationX);
+      },
+      onPanResponderRelease: () => {
+        setActiveIndex(null);
+      },
+      onPanResponderTerminate: () => {
+        setActiveIndex(null);
+      },
+      onStartShouldSetPanResponder: () => true,
+    }),
+  ).current;
+
+  const activeX =
+    pointCount <= 1
+      ? leftAxisWidth + plotWidth / 2
+      : leftAxisWidth + (inspectorIndex / (pointCount - 1)) * plotWidth;
+  const tooltipX = Math.min(
+    Math.max(activeX - tooltipWidth / 2, leftAxisWidth),
+    width - tooltipWidth - plotRight,
+  );
+
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.caption}>{caption}</Text>
-      <View style={styles.legend}>
-        {series.map((item) => (
-          <View key={item.label} style={styles.legendChip}>
-            <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-            <Text style={styles.legendLabel}>
-              {item.label}:{" "}
-              <Text style={styles.legendValue}>
-                {item.values[item.values.length - 1]?.toFixed(item.unit === "ppm" ? 0 : 1)}
-                {item.unit}
+      <View style={styles.inspector}>
+        <Text style={styles.inspectorTimestamp}>
+          {formatHistoryTooltip(safeTimestamps[inspectorIndex], rangeKey)}
+        </Text>
+        <View style={styles.legend}>
+          {safeSeries.map((item) => (
+            <View key={item.label} style={styles.legendChip}>
+              <View style={[styles.legendDot, { backgroundColor: item.color }]} />
+              <Text style={styles.legendLabel}>
+                {item.label}:{" "}
+                <Text style={styles.legendValue}>
+                  {item.values[inspectorIndex]?.toFixed(
+                    item.precision ?? (item.unit === "ppm" ? 0 : 1),
+                  )}
+                  {item.unit}
+                </Text>
               </Text>
-            </Text>
-          </View>
-        ))}
+            </View>
+          ))}
+        </View>
       </View>
-      <View onLayout={onLayout} style={styles.chartShell}>
-        <Svg height={chartHeight} width={usableWidth}>
-          {gridLines.map((step) => {
-            const y = verticalPadding + usableHeight * step;
+      <View
+        onLayout={onLayout}
+        style={styles.chartShell}
+        {...panResponder.panHandlers}
+      >
+        <Svg height={chartHeight} width={width}>
+          <Rect
+            fill="#FFF9F1"
+            height={plotHeight}
+            rx={18}
+            width={plotWidth}
+            x={leftAxisWidth}
+            y={plotTop}
+          />
+          {gridSteps.map((step) => {
+            const y = plotTop + plotHeight * step;
+            const value = maxValue - paddedRange * step;
 
             return (
-              <Line
-                key={step}
-                stroke="#D8CEBF"
-                strokeDasharray="4 7"
-                strokeWidth={1}
-                x1={0}
-                x2={usableWidth}
-                y1={y}
-                y2={y}
-              />
+              <G key={step}>
+                <Line
+                  stroke="#D8CEBF"
+                  strokeDasharray="4 7"
+                  strokeWidth={1}
+                  x1={leftAxisWidth}
+                  x2={leftAxisWidth + plotWidth}
+                  y1={y}
+                  y2={y}
+                />
+                <SvgText
+                  fill={palette.muted}
+                  fontFamily={fonts.body}
+                  fontSize="11"
+                  textAnchor="end"
+                  x={leftAxisWidth - 8}
+                  y={y + 4}
+                >
+                  {formatAxisValue(value, yAxisPrecision)}
+                </SvgText>
+              </G>
             );
           })}
-          {series.map((item) => {
+          {xAxisIndexes.map((index) => {
+            const x =
+              pointCount <= 1
+                ? leftAxisWidth + plotWidth / 2
+                : leftAxisWidth + (index / (pointCount - 1)) * plotWidth;
+
+            return (
+              <G key={`${index}-${safeTimestamps[index]}`}>
+                <Line
+                  stroke="#E6DACB"
+                  strokeWidth={1}
+                  x1={x}
+                  x2={x}
+                  y1={plotTop}
+                  y2={plotTop + plotHeight}
+                />
+                <SvgText
+                  fill={palette.muted}
+                  fontFamily={fonts.body}
+                  fontSize="11"
+                  textAnchor="middle"
+                  x={x}
+                  y={chartHeight - 10}
+                >
+                  {formatHistoryTick(safeTimestamps[index], rangeKey)}
+                </SvgText>
+              </G>
+            );
+          })}
+          {safeSeries.map((item) => {
             const points = item.values
               .map((value, index) => {
                 const x =
-                  item.values.length === 1
-                    ? usableWidth / 2
-                    : (index / (item.values.length - 1)) * usableWidth;
+                  pointCount <= 1
+                    ? leftAxisWidth + plotWidth / 2
+                    : leftAxisWidth + (index / (pointCount - 1)) * plotWidth;
                 const normalized = (value - minValue) / paddedRange;
-                const y =
-                  chartHeight -
-                  verticalPadding -
-                  normalized * usableHeight;
+                const y = plotTop + plotHeight - normalized * plotHeight;
 
                 return `${x},${y}`;
               })
               .join(" ");
 
-            const lastValue = item.values[item.values.length - 1];
-            const lastX =
-              item.values.length === 1
-                ? usableWidth / 2
-                : usableWidth;
-            const lastY =
-              chartHeight -
-              verticalPadding -
-              ((lastValue - minValue) / paddedRange) * usableHeight;
+            const activeValue = item.values[inspectorIndex];
+            const activeNormalized = (activeValue - minValue) / paddedRange;
+            const activeY = plotTop + plotHeight - activeNormalized * plotHeight;
 
             return (
               <G key={item.label}>
@@ -125,27 +281,47 @@ export function LineChartCard({
                   strokeWidth={3}
                 />
                 <Circle
-                  cx={lastX}
-                  cy={lastY}
+                  cx={activeX}
+                  cy={activeY}
                   fill={palette.panel}
-                  r={4.5}
+                  r={5}
                   stroke={item.color}
                   strokeWidth={3}
                 />
               </G>
             );
           })}
+          <Line
+            stroke="#0F1A2052"
+            strokeWidth={1.5}
+            x1={activeX}
+            x2={activeX}
+            y1={plotTop}
+            y2={plotTop + plotHeight}
+          />
+          <Rect
+            fill="#10212BE8"
+            height={26}
+            rx={13}
+            width={tooltipWidth}
+            x={tooltipX}
+            y={6}
+          />
+          <SvgText
+            fill={palette.panel}
+            fontFamily={fonts.body}
+            fontSize="11"
+            textAnchor="middle"
+            x={tooltipX + tooltipWidth / 2}
+            y={23}
+          >
+            Hold and drag to inspect
+          </SvgText>
         </Svg>
       </View>
       <View style={styles.axisLabels}>
-        <Text style={styles.axisText}>24h ago</Text>
-        <Text style={styles.axisText}>
-          Min {minValue.toFixed(minValue > 100 ? 0 : 1)}
-        </Text>
-        <Text style={styles.axisText}>
-          Max {maxValue.toFixed(maxValue > 100 ? 0 : 1)}
-        </Text>
-        <Text style={styles.axisText}>Now</Text>
+        <Text style={styles.axisText}>Y-axis = metric value</Text>
+        <Text style={styles.axisText}>X-axis = time</Text>
       </View>
     </View>
   );
@@ -155,7 +331,7 @@ const styles = StyleSheet.create({
   axisLabels: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginTop: 14,
+    marginTop: 6,
   },
   axisText: {
     color: palette.muted,
@@ -189,11 +365,20 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 15,
   },
+  inspector: {
+    marginBottom: 12,
+  },
+  inspectorTimestamp: {
+    color: palette.ink,
+    fontFamily: fonts.display,
+    fontSize: 15,
+    fontWeight: "700",
+    marginBottom: 10,
+  },
   legend: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
-    marginBottom: 14,
   },
   legendChip: {
     alignItems: "center",
@@ -221,5 +406,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: "700",
     letterSpacing: -0.8,
+    marginBottom: 6,
   },
 });

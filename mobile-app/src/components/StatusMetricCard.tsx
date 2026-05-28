@@ -1,10 +1,13 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { fonts, palette } from "../theme";
 
 type StatusMetricCardProps = {
   accent: string;
+  hint?: string;
+  isSelected?: boolean;
   label: string;
+  onPress?: () => void;
   status: string;
   title: string;
   unit: string;
@@ -13,14 +16,17 @@ type StatusMetricCardProps = {
 
 export function StatusMetricCard({
   accent,
+  hint,
+  isSelected = false,
   label,
+  onPress,
   status,
   title,
   unit,
   value,
 }: StatusMetricCardProps) {
-  return (
-    <View style={[styles.card, { borderColor: `${accent}35` }]}>
+  const content = (
+    <>
       <View style={styles.topRow}>
         <Text style={styles.title}>{title}</Text>
         <View style={[styles.statusPill, { backgroundColor: `${accent}1A` }]}>
@@ -32,8 +38,27 @@ export function StatusMetricCard({
         <Text style={styles.unit}> {unit}</Text>
       </Text>
       <Text style={styles.label}>{label}</Text>
-    </View>
+      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+    </>
   );
+
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.card,
+          { borderColor: isSelected ? accent : `${accent}35` },
+          isSelected ? styles.selectedCard : null,
+          pressed ? styles.pressedCard : null,
+        ]}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return <View style={[styles.card, { borderColor: `${accent}35` }]}>{content}</View>;
 }
 
 const styles = StyleSheet.create({
@@ -49,11 +74,24 @@ const styles = StyleSheet.create({
     shadowOpacity: 1,
     shadowRadius: 28,
   },
+  hint: {
+    color: palette.muted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    marginTop: 8,
+  },
   label: {
     color: palette.muted,
     fontFamily: fonts.body,
     fontSize: 14,
     marginTop: 10,
+  },
+  pressedCard: {
+    opacity: 0.94,
+    transform: [{ scale: 0.995 }],
+  },
+  selectedCard: {
+    borderWidth: 1.5,
   },
   statusPill: {
     borderRadius: 999,
