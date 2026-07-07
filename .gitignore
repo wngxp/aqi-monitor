@@ -1,0 +1,5 @@
+*.lck
+~*.lck
+.history/
+_autosave-*
+*-backups/
