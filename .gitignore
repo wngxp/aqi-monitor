@@ -1,6 +1,36 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.local
+/aqi-monitor.secrets.h
+/mobile-app/.env
+/mobile-app/.env.*
+/backend/.env
+/backend/.env.*
+/deploy/*.env
+/deploy/*.local
+
+# Python
+__pycache__/
+*.py[cod]
+
+# ESP-IDF and compiled output
+/build/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+*.bin
+*.elf
+
+# KiCad machine and backup files
 *.lck
 ~*.lck
-~$*
 .history/
 _autosave-*
 *-backups/
@@ -9,12 +39,13 @@ _autosave-*
 * - Copy.kicad_*
 aqi-monitor1.kicad_pcb
 
+# SolidWorks temporary lock files
+~$*
+
 # Full-size source photos; publish processed copies from docs/images instead
 /IMG_*.jpg
 
-# ESP-IDF generated files
-firmware/build/
-firmware/managed_components/
-firmware/sdkconfig
-firmware/sdkconfig.old
-firmware/dependencies.lock
+# Editor and operating-system files
+.vscode/
+.DS_Store
+Thumbs.db

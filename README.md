@@ -1,25 +1,27 @@
 # ESP32-S3 Air Quality Monitor
 
 A custom indoor air-quality monitor with particulate, carbon-dioxide,
-temperature, humidity, and pressure sensing; a round color display; and a
-nine-pixel status gauge.
+temperature, humidity, and pressure sensing; a round color display; a
+nine-pixel status gauge; and an optional connected backend and mobile app.
 
 ![Finished AQI monitor prototype](docs/images/aqi-monitor-prototype.jpg)
 
 ## What it does
 
 - Measures PM1.0, PM2.5, and PM10 from a Plantower particulate sensor.
-- Measures CO2 with an SCD40.
+- Measures CO2 with a Sensirion SCD40.
 - Measures temperature, humidity, and pressure with BME280 and DHT11 sensors.
 - Presents particulate, environment, and CO2 pages on a 240 x 240 GC9A01 display.
 - Shows air-quality severity on a nine-pixel WS2812B arc.
 - Provides physical controls for brightness, LED mode, screen, and detail view.
+- Can send readings to a FastAPI/InfluxDB backend for history and mobile access.
 
 ## Status
 
 The Rev A prototype is assembled and the core sensors, display, buttons, and LED
-effects have been brought up. This repository contains the KiCad design,
-fabrication outputs, ESP-IDF firmware, a 3D board export, and enclosure CAD.
+effects have been brought up. The repository combines the original connected
+firmware, backend, and mobile application with the newer KiCad design,
+fabrication outputs, documented ESP-IDF bring-up firmware, and enclosure CAD.
 
 > [!CAUTION]
 > Rev A has two known hardware limitations: the on-board Li-ion protection path
@@ -52,15 +54,23 @@ fabrication outputs, ESP-IDF firmware, a 3D board export, and enclosure CAD.
 ## Repository layout
 
 ```text
-/docs/images   Web-ready prototype photos and engineering screenshots
+/backend       FastAPI and InfluxDB data service
+/deploy        Example deployment configuration
+/docs/images   Prototype photos and engineering screenshots
 /enclosure     SolidWorks sources and printable STL files
-/firmware      ESP-IDF application and detailed bring-up notes
+/firmware      Documented ESP-IDF hardware bring-up application
+/main          Connected ESP-IDF application from the original repository
+/mobile-app    Companion mobile application
 /production    BOM, positions, netlist, and fabrication archive
 *.kicad_*      KiCad schematic and PCB sources
 *.step         3D board export
 ```
 
-## Build the firmware
+The root-level `CMakeLists.txt`, `main/`, and `dependencies.lock` form the
+connected ESP-IDF application retained from the existing GitHub project. The
+`firmware/` directory contains the newer hardware-focused bring-up application.
+
+## Build the hardware firmware
 
 Use ESP-IDF 6.x for the ESP32-S3:
 
@@ -72,6 +82,40 @@ idf.py build
 
 For wiring, staged bring-up, flashing, controls, expected serial output, and the
 battery-safety notes, see the [firmware guide](firmware/README.md).
+
+## Connected backend
+
+The FastAPI service accepts readings, stores them in InfluxDB, and exposes the
+latest measurement and historical data.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/data` | Store an air-quality reading |
+| `GET` | `/latest` | Return the most recent reading |
+| `GET` | `/history?hours=24` | Return readings from a time window |
+
+Example payload:
+
+```json
+{
+  "temp_dht": 24.3,
+  "humidity_dht": 55.1,
+  "temp_bme": 24.7,
+  "humidity_bme": 53.9,
+  "pressure": 1008.6,
+  "co2": 642,
+  "pm1": 4,
+  "pm25": 7,
+  "pm10": 11
+}
+```
+
+To run it locally, install `requirements.txt`, configure values based on
+`deploy/aqi-monitor.env.example`, and start:
+
+```powershell
+uvicorn backend.app:app --host 0.0.0.0 --port 8000
+```
 
 ## Prototype gallery
 

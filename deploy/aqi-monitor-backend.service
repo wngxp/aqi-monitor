@@ -1,0 +1,17 @@
+[Unit]
+Description=AQI Monitor FastAPI Backend
+After=network-online.target influxdb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wxp
+Group=wxp
+WorkingDirectory=/home/wxp/aqi-monitor-backend
+EnvironmentFile=/home/wxp/aqi-monitor-backend/.env
+ExecStart=/home/wxp/aqi-monitor-backend/.venv/bin/python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

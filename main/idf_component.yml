@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=5.0.0"
+  esp-idf-lib/bmp280:
+    version: ">=1.0.0"
+  esp-idf-lib/scd4x:
+    version: ">=1.0.0"
+  esp-idf-lib/dht:
+    version: ">=1.0.0"
