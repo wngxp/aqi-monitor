@@ -1,5 +1,20 @@
 *.lck
 ~*.lck
+~$*
 .history/
 _autosave-*
 *-backups/
+*.kicad_prl
+*.bak
+* - Copy.kicad_*
+aqi-monitor1.kicad_pcb
+
+# Full-size source photos; publish processed copies from docs/images instead
+/IMG_*.jpg
+
+# ESP-IDF generated files
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock

@@ -1,0 +1,12 @@
+# Generated and native CAD assets should not receive text conversion or line diffs.
+*.step binary
+*.stp binary
+*.SLDASM binary
+*.SLDPRT binary
+*.STL binary
+
+# Fabrication archives and documentation images are binary assets.
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
